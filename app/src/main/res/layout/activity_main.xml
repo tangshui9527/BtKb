@@ -5,6 +5,61 @@
     android:orientation="vertical"
     android:padding="16dp">
 
+    <LinearLayout
+        android:id="@+id/inputContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="top">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Type text to send:"
+            android:textStyle="bold"
+            android:layout_marginBottom="4dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/inputText"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:hint="Enter text..."
+                android:inputType="textMultiLine|textCapSentences"
+                android:minLines="6"
+                android:maxLines="100"
+                android:gravity="top|start"
+                android:scrollbars="vertical"
+                android:imeOptions="actionSend"
+                android:layout_marginEnd="8dp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:gravity="top">
+                <Button
+                    android:id="@+id/sendButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Send" />
+                <Button
+                    android:id="@+id/enterButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Enter"
+                    android:layout_marginTop="8dp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
     <TextView
         android:id="@+id/statusText"
         android:layout_width="match_parent"
@@ -51,41 +106,36 @@
         android:layout_width="match_parent"
         android:layout_height="150dp"
         android:background="#F5F5F5"
-        android:layout_marginBottom="16dp" />
+        android:layout_marginBottom="8dp" />
 
-    <TextView
+    <Button
+        android:id="@+id/disconnectButton"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Type text to send:"
-        android:textStyle="bold"
-        android:layout_marginBottom="4dp" />
+        android:text="Disconnect"
+        android:layout_marginBottom="16dp" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
-
-        <EditText
-            android:id="@+id/inputText"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:hint="Enter text..."
-            android:inputType="text"
-            android:imeOptions="actionSend"
-            android:layout_marginEnd="8dp" />
-
-        <Button
-            android:id="@+id/sendButton"
+        android:orientation="horizontal"
+        android:layout_marginBottom="8dp">
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Send" />
+            android:text="Send via Pinyin"
+            android:textStyle="bold"
+            android:layout_marginEnd="12dp" />
+        <Switch
+            android:id="@+id/sendChineseSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
     </LinearLayout>
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Instructions:\n1. Enable Bluetooth\n2. Make device discoverable\n3. Pair with macOS from System Preferences > Bluetooth\n4. Tap paired device above to connect\n5. Type and send text"
+        android:text="Instructions:\n1. Enable Bluetooth\n2. Make device discoverable\n3. Pair with macOS from System Preferences > Bluetooth\n4. Tap paired device above to connect\n5. Turn on macOS Chinese IME if you want Chinese\n6. Enable Pinyin switch and send text"
         android:textSize="12sp"
         android:textColor="#666666"
         android:layout_marginTop="16dp"

@@ -1,9 +1,9 @@
 package com.bluetooth.keyboard
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
-import android.annotation.SuppressLint
 import android.bluetooth.BluetoothHidDevice
 import android.bluetooth.BluetoothHidDeviceAppQosSettings
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
@@ -14,14 +14,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.icu.text.Transliterator
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import android.util.Log
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ListView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -35,6 +39,8 @@ class MainActivity : AppCompatActivity() {
         private const val REQUEST_ENABLE_BT = 1
         private const val REQUEST_PERMISSIONS = 2
         private const val REQUEST_DISCOVERABLE = 3
+        private const val PREFS_NAME = "BluetoothKeyboardPrefs"
+        private const val PREF_LAST_DEVICE = "lastConnectedDevice"
 
         val HID_REPORT_DESCRIPTOR = byteArrayOf(
             0x05.toByte(), 0x01.toByte(),
@@ -84,7 +90,18 @@ class MainActivity : AppCompatActivity() {
             '9' to 0x26, '0' to 0x27,
             '\n' to 0x28,
             '\t' to 0x2B,
-            ' ' to 0x2C
+            ' ' to 0x2C,
+            '-' to 0x2D,
+            '=' to 0x2E,
+            '[' to 0x2F,
+            ']' to 0x30,
+            '\\' to 0x31,
+            ';' to 0x33,
+            '\'' to 0x34,
+            '`' to 0x35,
+            ',' to 0x36,
+            '.' to 0x37,
+            '/' to 0x38
         )
 
         val SHIFT_KEY_MAP = mapOf(
@@ -97,7 +114,18 @@ class MainActivity : AppCompatActivity() {
             'Y' to 0x1C, 'Z' to 0x1D,
             '!' to 0x1E, '@' to 0x1F, '#' to 0x20, '$' to 0x21,
             '%' to 0x22, '^' to 0x23, '&' to 0x24, '*' to 0x25,
-            '(' to 0x26, ')' to 0x27
+            '(' to 0x26, ')' to 0x27,
+            '_' to 0x2D,
+            '+' to 0x2E,
+            '{' to 0x2F,
+            '}' to 0x30,
+            '|' to 0x31,
+            ':' to 0x33,
+            '"' to 0x34,
+            '~' to 0x35,
+            '<' to 0x36,
+            '>' to 0x37,
+            '?' to 0x38
         )
     }
 
@@ -110,13 +138,18 @@ class MainActivity : AppCompatActivity() {
     private var reconnectRunnable: Runnable? = null
     private var isHidRegistered = false
     private var pendingAction: (() -> Unit)? = null
+    private var manualDisconnectRequested = false
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private lateinit var statusText: TextView
     private lateinit var inputText: EditText
     private lateinit var sendButton: Button
+    private lateinit var enterButton: Button
+    private lateinit var sendChineseSwitch: Switch
     private lateinit var toggleBluetoothButton: Button
     private lateinit var makeDiscoverableButton: Button
     private lateinit var pairedDevicesList: ListView
+    private lateinit var disconnectButton: Button
 
     private val pairedDevicesAdapter: ArrayAdapter<String> by lazy {
         ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
@@ -125,6 +158,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        // Keep screen on to prevent connection drops
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         initializeViews()
         setupBluetooth()
@@ -135,15 +171,20 @@ class MainActivity : AppCompatActivity() {
         statusText = findViewById(R.id.statusText)
         inputText = findViewById(R.id.inputText)
         sendButton = findViewById(R.id.sendButton)
+        enterButton = findViewById(R.id.enterButton)
+        sendChineseSwitch = findViewById(R.id.sendChineseSwitch)
         toggleBluetoothButton = findViewById(R.id.toggleBluetoothButton)
         makeDiscoverableButton = findViewById(R.id.makeDiscoverableButton)
         pairedDevicesList = findViewById(R.id.pairedDevicesList)
+        disconnectButton = findViewById(R.id.disconnectButton)
 
         pairedDevicesList.adapter = pairedDevicesAdapter
 
         sendButton.setOnClickListener { sendText() }
+        enterButton.setOnClickListener { sendEnter() }
         toggleBluetoothButton.setOnClickListener { toggleBluetooth() }
         makeDiscoverableButton.setOnClickListener { makeDiscoverable() }
+        disconnectButton.setOnClickListener { disconnectFromDevice() }
 
         pairedDevicesList.setOnItemClickListener { _, _, position, _ ->
             val deviceInfo = pairedDevicesAdapter.getItem(position)
@@ -172,6 +213,9 @@ class MainActivity : AppCompatActivity() {
             addAction(BluetoothDevice.ACTION_FOUND)
         }
         registerReceiver(bluetoothReceiver, filter)
+
+        // Acquire partial wake lock to prevent disconnection when screen off
+        acquireWakeLock()
 
         updateBluetoothStatus()
         refreshPairedDevices()
@@ -237,6 +281,8 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (registered) {
                         statusText.text = "Status: HID Ready - Waiting for connection"
+                        // Try auto-connect to last device
+                        tryAutoConnectToLastDevice()
                     } else {
                         statusText.text = "Status: HID Not Registered"
                     }
@@ -250,19 +296,26 @@ class MainActivity : AppCompatActivity() {
                         BluetoothProfile.STATE_CONNECTED -> {
                             hostDevice = device
                             lastConnectedDeviceAddress = device.address
+                            saveLastConnectedDevice(device.address)
                             isAutoReconnecting = false
+                            manualDisconnectRequested = false
                             if (hasBluetoothConnectPermission()) {
                                 val deviceName = device.name ?: "Unknown Device"
-                                statusText.text = "Status: Connected to $deviceName"
                                 Toast.makeText(this@MainActivity, "Connected to $deviceName", Toast.LENGTH_SHORT).show()
-                            } else {
-                                statusText.text = "Status: Connected"
                             }
+                            updateBluetoothStatus()
+                            // Start foreground service to keep connection alive in background
+                            startKeepAliveService()
                         }
                         BluetoothProfile.STATE_DISCONNECTED -> {
                             hostDevice = null
                             val address = lastConnectedDeviceAddress
-                            statusText.text = "Status: Disconnected"
+                            if (manualDisconnectRequested) {
+                                manualDisconnectRequested = false
+                                updateBluetoothStatus()
+                                return@runOnUiThread
+                            }
+                            updateBluetoothStatus()
                             if (address != null && !isAutoReconnecting && bluetoothAdapter?.isEnabled == true) {
                                 isAutoReconnecting = true
                                 Log.d(TAG, "Scheduling auto-reconnect to $address in 3 seconds")
@@ -301,10 +354,15 @@ class MainActivity : AppCompatActivity() {
         val isEnabled = bluetoothAdapter?.isEnabled == true
         runOnUiThread {
             if (isEnabled) {
-                statusText.text = "Status: Bluetooth Enabled"
+                val connectedName = getConnectedDeviceName()
+                statusText.text = if (connectedName == null) {
+                    "Status: Bluetooth Enabled | Connected: None"
+                } else {
+                    "Status: Bluetooth Enabled | Connected: $connectedName"
+                }
                 toggleBluetoothButton.text = "Disable Bluetooth"
             } else {
-                statusText.text = "Status: Bluetooth Disabled"
+                statusText.text = "Status: Bluetooth Disabled | Connected: None"
                 toggleBluetoothButton.text = "Enable Bluetooth"
             }
         }
@@ -312,8 +370,19 @@ class MainActivity : AppCompatActivity() {
             hostDevice = null
             isAutoReconnecting = false
             isHidRegistered = false
+            manualDisconnectRequested = false
         }
         refreshPairedDevices()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun getConnectedDeviceName(): String? {
+        val device = hostDevice ?: return null
+        return if (hasBluetoothConnectPermission()) {
+            device.name ?: "Unknown Device"
+        } else {
+            "Unknown Device"
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -380,6 +449,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("MissingPermission")
     private fun connectToDevice(address: String, isReconnect: Boolean = false) {
+        manualDisconnectRequested = false
         if (bluetoothAdapter?.isEnabled != true) {
             if (!isReconnect) {
                 Toast.makeText(this, "Enable Bluetooth first", Toast.LENGTH_SHORT).show()
@@ -419,6 +489,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private fun disconnectFromDevice() {
+        val hidDevice = hidDevice
+        val host = hostDevice
+        if (hidDevice == null || host == null) {
+            Toast.makeText(this, "No connected device", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!hasBluetoothConnectPermission()) {
+            Toast.makeText(this, "Bluetooth permission required", Toast.LENGTH_SHORT).show()
+            return
+        }
+        manualDisconnectRequested = true
+        isAutoReconnecting = false
+        reconnectRunnable?.let { statusText.removeCallbacks(it) }
+        hidDevice.disconnect(host)
+        statusText.text = "Status: Disconnecting..."
+    }
+
     private fun sendText() {
         val text = inputText.text.toString()
         if (text.isEmpty()) {
@@ -436,9 +525,15 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        Log.d(TAG, "Sending text: '$text'")
+        val preparedText = prepareTextForSending(text)
+        if (preparedText.isEmpty()) {
+            Toast.makeText(this, "Text not supported for HID input", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        Log.d(TAG, "Sending text: '$preparedText'")
         var successCount = 0
-        for (char in text) {
+        for (char in preparedText) {
             if (sendKey(char)) {
                 successCount++
             } else {
@@ -451,6 +546,22 @@ class MainActivity : AppCompatActivity() {
         inputText.text.clear()
         Log.d(TAG, "Successfully sent $successCount characters")
         Toast.makeText(this, "Text sent! ($successCount chars)", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun sendEnter() {
+        if (hostDevice == null) {
+            Toast.makeText(this, "Not connected to any device", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (hidDevice == null) {
+            Toast.makeText(this, "HID device not ready", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (!sendKey('\n')) {
+            Toast.makeText(this, "Failed to send Enter", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun sendKey(char: Char): Boolean {
@@ -500,6 +611,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun prepareTextForSending(text: String): String {
+        if (!sendChineseSwitch.isChecked) {
+            return text
+        }
+        if (!containsHan(text)) {
+            return text
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            Toast.makeText(this, "Pinyin conversion needs Android 10+", Toast.LENGTH_SHORT).show()
+            return text
+        }
+        val transliterator = Transliterator.getInstance("Han-Latin; Latin-ASCII; Lower()")
+        val pinyin = transliterator.transliterate(text)
+        val cleaned = pinyin.replace(Regex("\\s+"), " ").trim()
+        return if (cleaned.isNotEmpty()) "$cleaned " else cleaned
+    }
+
+    private fun containsHan(text: String): Boolean {
+        return text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
+    }
+
     @SuppressLint("MissingPermission")
     override fun onDestroy() {
         super.onDestroy()
@@ -512,6 +644,42 @@ class MainActivity : AppCompatActivity() {
             hidDevice?.unregisterApp()
         }
         bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, hidDevice)
+        releaseWakeLock()
+    }
+
+    private fun acquireWakeLock() {
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BluetoothKeyboard::WakeLock").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+        Log.d(TAG, "Wake lock acquired")
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let {
+            if (it.isHeld) {
+                it.release()
+                Log.d(TAG, "Wake lock released")
+            }
+        }
+        wakeLock = null
+    }
+
+    private fun startKeepAliveService() {
+        Log.d(TAG, "Starting keep-alive service")
+        val intent = Intent(this, BluetoothKeepAliveService::class.java).apply {
+            action = BluetoothKeepAliveService.ACTION_START
+        }
+        ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun stopKeepAliveService() {
+        Log.d(TAG, "Stopping keep-alive service")
+        val intent = Intent(this, BluetoothKeepAliveService::class.java).apply {
+            action = BluetoothKeepAliveService.ACTION_STOP
+        }
+        startService(intent)
     }
 
     private fun hasBluetoothConnectPermission(): Boolean {
@@ -571,4 +739,54 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
+    // --- Auto-connect to last device functions ---
+
+    private fun saveLastConnectedDevice(address: String) {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(PREF_LAST_DEVICE, address).apply()
+        Log.d(TAG, "Saved last connected device: $address")
+    }
+
+    private fun getLastConnectedDevice(): String? {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(PREF_LAST_DEVICE, null)
+    }
+
+    private fun tryAutoConnectToLastDevice() {
+        val lastDevice = getLastConnectedDevice()
+        if (lastDevice == null) {
+            Log.d(TAG, "No last device to auto-connect to")
+            return
+        }
+
+        if (!hasBluetoothConnectPermission()) {
+            Log.d(TAG, "No permission to auto-connect yet")
+            return
+        }
+
+        if (bluetoothAdapter?.isEnabled != true) {
+            Log.d(TAG, "Bluetooth not enabled, can't auto-connect")
+            return
+        }
+
+        // Check if device is still paired
+        val device = bluetoothAdapter?.getRemoteDevice(lastDevice)
+        if (device == null) {
+            Log.d(TAG, "Last device not found")
+            return
+        }
+
+        Log.d(TAG, "Auto-connecting to last device: $lastDevice")
+        runOnUiThread {
+            statusText.text = "Status: Auto-connecting to last device..."
+        }
+
+        // Delay slightly to let HID registration complete
+        statusText.postDelayed({
+            connectToDevice(lastDevice, isReconnect = false)
+        }, 500)
+    }
+
+    // --- End auto-connect functions ---
 }
