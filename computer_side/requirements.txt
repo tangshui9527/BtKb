@@ -1,0 +1,29 @@
+# Bluetooth Keyboard Receiver - Python Dependencies
+# Install with: pip install -r requirements.txt
+
+# Core dependencies
+pyautogui>=0.9.54      # Mouse and keyboard simulation
+pyperclip>=1.8.2       # Clipboard operations (for Chinese text)
+
+# Bluetooth support (choose one based on your platform)
+# For macOS and Linux with full Bluetooth support:
+# pyobjc-framework-Cocoa>=9.0  # macOS native Bluetooth (optional)
+
+# For Windows (alternative to pybluez):
+# pyserial>=3.5  # If using serial-based Bluetooth adapters
+
+# Note: For RFCOMM support on macOS, you may need to install Xcode tools
+# and compile pybluez from source if the pip version doesn't work.
+
+# Platform-specific installation notes:
+#
+# macOS:
+#   brew install python
+#   pip3 install -r requirements.txt
+#
+# Windows:
+#   python -m pip install -r requirements.txt
+#
+# Linux (Ubuntu/Debian):
+#   sudo apt-get install python3-pip python3-dev
+#   pip3 install -r requirements.txt
