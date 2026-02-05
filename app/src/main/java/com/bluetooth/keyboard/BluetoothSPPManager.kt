@@ -50,9 +50,13 @@ class BluetoothSPPManager {
             outputStream = bluetoothSocket?.outputStream
             isConnected = true
 
-            Log.d(TAG, "SPP Connected to ${device.name ?: deviceAddress}")
+            Log.d(TAG, "SPP Connected to $deviceAddress")
             callback.onConnected()
 
+        } catch (e: SecurityException) {
+            Log.e(TAG, "SPP Connection failed (missing permission)", e)
+            isConnected = false
+            callback.onError("Missing permission: ${e.message}")
         } catch (e: Exception) {
             Log.e(TAG, "SPP Connection failed", e)
             isConnected = false
