@@ -14,18 +14,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.icu.text.Transliterator
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.WindowManager
 import android.util.Log
+import java.util.UUID
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ListView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -41,6 +40,9 @@ class MainActivity : AppCompatActivity() {
         private const val REQUEST_DISCOVERABLE = 3
         private const val PREFS_NAME = "BluetoothKeyboardPrefs"
         private const val PREF_LAST_DEVICE = "lastConnectedDevice"
+
+        // Standard SPP UUID
+        val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
         val HID_REPORT_DESCRIPTOR = byteArrayOf(
             0x05.toByte(), 0x01.toByte(),
@@ -140,16 +142,20 @@ class MainActivity : AppCompatActivity() {
     private var pendingAction: (() -> Unit)? = null
     private var manualDisconnectRequested = false
     private var wakeLock: PowerManager.WakeLock? = null
+    private var sppManager: BluetoothSPPManager? = null
+    private var isSPPConnected = false
 
     private lateinit var statusText: TextView
     private lateinit var inputText: EditText
     private lateinit var sendButton: Button
     private lateinit var enterButton: Button
-    private lateinit var sendChineseSwitch: Switch
     private lateinit var toggleBluetoothButton: Button
     private lateinit var makeDiscoverableButton: Button
     private lateinit var pairedDevicesList: ListView
     private lateinit var disconnectButton: Button
+
+    private lateinit var connectSPPButton: Button
+    private lateinit var sppStatusText: TextView
 
     private val pairedDevicesAdapter: ArrayAdapter<String> by lazy {
         ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
@@ -172,11 +178,13 @@ class MainActivity : AppCompatActivity() {
         inputText = findViewById(R.id.inputText)
         sendButton = findViewById(R.id.sendButton)
         enterButton = findViewById(R.id.enterButton)
-        sendChineseSwitch = findViewById(R.id.sendChineseSwitch)
         toggleBluetoothButton = findViewById(R.id.toggleBluetoothButton)
         makeDiscoverableButton = findViewById(R.id.makeDiscoverableButton)
         pairedDevicesList = findViewById(R.id.pairedDevicesList)
         disconnectButton = findViewById(R.id.disconnectButton)
+
+        connectSPPButton = findViewById(R.id.connectSPPButton)
+        sppStatusText = findViewById(R.id.sppStatusText)
 
         pairedDevicesList.adapter = pairedDevicesAdapter
 
@@ -185,6 +193,8 @@ class MainActivity : AppCompatActivity() {
         toggleBluetoothButton.setOnClickListener { toggleBluetooth() }
         makeDiscoverableButton.setOnClickListener { makeDiscoverable() }
         disconnectButton.setOnClickListener { disconnectFromDevice() }
+
+        connectSPPButton.setOnClickListener { connectSPP() }
 
         pairedDevicesList.setOnItemClickListener { _, _, position, _ ->
             val deviceInfo = pairedDevicesAdapter.getItem(position)
@@ -216,6 +226,9 @@ class MainActivity : AppCompatActivity() {
 
         // Acquire partial wake lock to prevent disconnection when screen off
         acquireWakeLock()
+
+        // Initialize SPP manager for Chinese text
+        initializeSPPManager()
 
         updateBluetoothStatus()
         refreshPairedDevices()
@@ -515,37 +528,16 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (hostDevice == null) {
-            Toast.makeText(this, "Not connected to any device", Toast.LENGTH_SHORT).show()
+        val useSpp = !canSendViaHid(text) || !isHidReady()
+        if (useSpp) {
+            sendTextViaSpp(text)
             return
         }
 
-        if (hidDevice == null) {
-            Toast.makeText(this, "HID device not ready", Toast.LENGTH_SHORT).show()
-            return
+        if (sendTextViaHid(text)) {
+            inputText.text.clear()
+            Toast.makeText(this, "Text sent! (${text.length} chars)", Toast.LENGTH_SHORT).show()
         }
-
-        val preparedText = prepareTextForSending(text)
-        if (preparedText.isEmpty()) {
-            Toast.makeText(this, "Text not supported for HID input", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        Log.d(TAG, "Sending text: '$preparedText'")
-        var successCount = 0
-        for (char in preparedText) {
-            if (sendKey(char)) {
-                successCount++
-            } else {
-                Log.e(TAG, "Failed to send character: '$char'")
-                Toast.makeText(this, "Failed to send character: '$char'", Toast.LENGTH_SHORT).show()
-                return
-            }
-        }
-
-        inputText.text.clear()
-        Log.d(TAG, "Successfully sent $successCount characters")
-        Toast.makeText(this, "Text sent! ($successCount chars)", Toast.LENGTH_SHORT).show()
     }
 
     private fun sendEnter() {
@@ -611,25 +603,66 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun prepareTextForSending(text: String): String {
-        if (!sendChineseSwitch.isChecked) {
-            return text
+    private fun isHidReady(): Boolean {
+        if (hostDevice == null || hidDevice == null) {
+            return false
         }
-        if (!containsHan(text)) {
-            return text
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ActivityCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            Toast.makeText(this, "Pinyin conversion needs Android 10+", Toast.LENGTH_SHORT).show()
-            return text
-        }
-        val transliterator = Transliterator.getInstance("Han-Latin; Latin-ASCII; Lower()")
-        val pinyin = transliterator.transliterate(text)
-        val cleaned = pinyin.replace(Regex("\\s+"), " ").trim()
-        return if (cleaned.isNotEmpty()) "$cleaned " else cleaned
+        return true
     }
 
-    private fun containsHan(text: String): Boolean {
-        return text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
+    private fun isHidSupportedChar(char: Char): Boolean {
+        val keyChar = char.lowercaseChar()
+        return KEY_MAP.containsKey(keyChar) || KEY_MAP.containsKey(char) || SHIFT_KEY_MAP.containsKey(char)
+    }
+
+    private fun canSendViaHid(text: String): Boolean {
+        for (char in text) {
+            if (!isHidSupportedChar(char)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun sendTextViaHid(text: String): Boolean {
+        if (!isHidReady()) {
+            return false
+        }
+        Log.d(TAG, "Sending text via HID: '$text'")
+        for (char in text) {
+            if (!sendKey(char)) {
+                Toast.makeText(this, "Failed to send character: '$char'", Toast.LENGTH_SHORT).show()
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun sendTextViaSpp(text: String) {
+        if (!isSPPConnected || sppManager == null) {
+            Toast.makeText(this, "SPP not connected. Click 'Connect SPP' first", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        sppManager?.sendText(text, object : BluetoothSPPManager.SPPSendCallback {
+            override fun onSent() {
+                runOnUiThread {
+                    inputText.text.clear()
+                    Toast.makeText(this@MainActivity, "Text sent via SPP! (${text.length} chars)", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            override fun onError(message: String) {
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, "Send failed: $message", Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
     }
 
     @SuppressLint("MissingPermission")
@@ -787,6 +820,45 @@ class MainActivity : AppCompatActivity() {
             connectToDevice(lastDevice, isReconnect = false)
         }, 500)
     }
+
+    // --- SPP (Chinese Text) Functions ---
+
+    private fun initializeSPPManager() {
+        sppManager = BluetoothSPPManager()
+    }
+
+    private fun connectSPP() {
+        val deviceAddress = hostDevice?.address ?: lastConnectedDeviceAddress
+        if (deviceAddress == null) {
+            Toast.makeText(this, "No device connected. Connect HID first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        sppStatusText.text = "SPP: Connecting..."
+        connectSPPButton.isEnabled = false
+
+        sppManager?.connectToDevice(deviceAddress, object : BluetoothSPPManager.SPPConnectionCallback {
+            override fun onConnected() {
+                runOnUiThread {
+                    isSPPConnected = true
+                    sppStatusText.text = "SPP: Connected ✓"
+                    connectSPPButton.isEnabled = true
+                    Toast.makeText(this@MainActivity, "SPP Connected - Ready for Chinese text", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            override fun onError(message: String) {
+                runOnUiThread {
+                    isSPPConnected = false
+                    sppStatusText.text = "SPP: Error - $message"
+                    connectSPPButton.isEnabled = true
+                    Toast.makeText(this@MainActivity, "SPP Error: $message", Toast.LENGTH_LONG).show()
+                }
+            }
+        })
+    }
+
+    // --- End SPP Functions ---
 
     // --- End auto-connect functions ---
 }

@@ -71,6 +71,53 @@
         android:background="#E3F2FD"
         android:layout_marginBottom="8dp" />
 
+    <!-- SPP Connection Section -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="#FFF3E0"
+        android:padding="12dp"
+        android:layout_marginBottom="8dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="📱 SPP 连接 (用于自动发送中文/特殊字符)"
+            android:textStyle="bold"
+            android:textSize="14sp"
+            android:layout_marginBottom="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="需要在电脑端运行接收脚本。"
+            android:textSize="11sp"
+            android:textColor="#666666"
+            android:layout_marginBottom="8dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/connectSPPButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="连接SPP" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/sppStatusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="SPP: Not connected"
+            android:textSize="12sp"
+            android:layout_marginTop="4dp" />
+
+    </LinearLayout>
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -115,27 +162,10 @@
         android:text="Disconnect"
         android:layout_marginBottom="16dp" />
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:layout_marginBottom="8dp">
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Send via Pinyin"
-            android:textStyle="bold"
-            android:layout_marginEnd="12dp" />
-        <Switch
-            android:id="@+id/sendChineseSwitch"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
-    </LinearLayout>
-
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Instructions:\n1. Enable Bluetooth\n2. Make device discoverable\n3. Pair with macOS from System Preferences > Bluetooth\n4. Tap paired device above to connect\n5. Turn on macOS Chinese IME if you want Chinese\n6. Enable Pinyin switch and send text"
+        android:text="Instructions:\n1. Enable Bluetooth\n2. Make device discoverable\n3. Pair with macOS from System Preferences > Bluetooth\n4. Tap paired device above to connect\n5. Click Connect SPP on phone and run receiver on Mac\n6. Use the top input box; unsupported HID chars will auto-send via SPP"
         android:textSize="12sp"
         android:textColor="#666666"
         android:layout_marginTop="16dp"
