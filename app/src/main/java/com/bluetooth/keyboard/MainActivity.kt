@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -39,19 +40,22 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.bluetooth.keyboard.ui.theme.BluetoothKeyboardTheme
-import java.util.UUID
 
 class MainActivity : ComponentActivity() {
 
@@ -62,8 +66,6 @@ class MainActivity : ComponentActivity() {
         private const val REQUEST_DISCOVERABLE = 3
         private const val PREFS_NAME = "BluetoothKeyboardPrefs"
         private const val PREF_LAST_DEVICE = "lastConnectedDevice"
-
-        val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
         val HID_REPORT_DESCRIPTOR = byteArrayOf(
             0x05.toByte(), 0x01.toByte(),
@@ -171,7 +173,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode != RESULT_CANCELED) {
-            Toast.makeText(this, "设备已设置为可发现", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Device is discoverable", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -188,7 +190,7 @@ class MainActivity : ComponentActivity() {
             updateBluetoothStatus()
             refreshPairedDevices()
         } else {
-            Toast.makeText(this, "需要蓝牙权限", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Bluetooth permission required", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -228,9 +230,9 @@ class MainActivity : ComponentActivity() {
                     onDeleteChar = { sendDelete() },
                     onClearText = { inputText = "" },
                     onSendSpace = { sendSpace() },
+                    onInsertNewline = { inputText += "\n" },
                     onToggleBluetooth = { toggleBluetooth() },
                     onMakeDiscoverable = { makeDiscoverable() },
-                    onConnectSPP = { connectSPP() },
                     onDisconnect = { disconnectFromDevice() },
                     onDeviceClick = { address ->
                         val deviceAddress = address.substringAfterLast("(").substringBefore(")")
@@ -246,7 +248,7 @@ class MainActivity : ComponentActivity() {
         viewModel.bluetoothAdapter = bluetoothManager.adapter
 
         if (viewModel.bluetoothAdapter == null) {
-            Toast.makeText(this, "此设备不支持蓝牙", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "This device does not support Bluetooth", Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -319,7 +321,7 @@ class MainActivity : ComponentActivity() {
                 viewModel.isHidRegistered = registered
                 runOnUiThread {
                     if (registered) {
-                        viewModel.statusText = "Status: HID Ready - 等待连接"
+                        viewModel.statusText = "Status: HID Ready - Waiting for connection"
                         tryAutoConnectToLastDevice()
                     } else {
                         viewModel.statusText = "Status: HID Not Registered"
@@ -339,7 +341,7 @@ class MainActivity : ComponentActivity() {
                             viewModel.manualDisconnectRequested = false
                             if (hasBluetoothConnectPermission()) {
                                 val deviceName = device.name ?: "Unknown Device"
-                                Toast.makeText(this@MainActivity, "已连接到 $deviceName", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(this@MainActivity, "Connected to $deviceName", Toast.LENGTH_SHORT).show()
                             }
                             updateBluetoothStatus()
                             startKeepAliveService()
@@ -359,7 +361,7 @@ class MainActivity : ComponentActivity() {
                                 viewModel.reconnectRunnable = Runnable {
                                     if (viewModel.hostDevice == null && viewModel.hidDevice != null && viewModel.bluetoothAdapter?.isEnabled == true) {
                                         Log.d(TAG, "Auto-reconnecting to $address")
-                                        viewModel.statusText = "Status: 重新连接中..."
+                                        viewModel.statusText = "Status: Reconnecting..."
                                         connectToDevice(address, isReconnect = true)
                                     } else {
                                         viewModel.isAutoReconnecting = false
@@ -381,12 +383,12 @@ class MainActivity : ComponentActivity() {
             if (isEnabled) {
                 val connectedName = getConnectedDeviceName()
                 viewModel.statusText = if (connectedName == null) {
-                    "Status: 蓝牙已启用 | 未连接"
+                    "Status: Bluetooth On | Not connected"
                 } else {
-                    "Status: 蓝牙已启用 | 已连接: $connectedName"
+                    "Status: Bluetooth On | Connected: $connectedName"
                 }
             } else {
-                viewModel.statusText = "Status: 蓝牙已禁用 | 未连接"
+                viewModel.statusText = "Status: Bluetooth Off | Not connected"
             }
         }
         if (!isEnabled) {
@@ -472,7 +474,7 @@ class MainActivity : ComponentActivity() {
         viewModel.manualDisconnectRequested = false
         if (viewModel.bluetoothAdapter?.isEnabled != true) {
             if (!isReconnect) {
-                Toast.makeText(this, "请先启用蓝牙", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Enable Bluetooth first", Toast.LENGTH_SHORT).show()
                 val enableBtIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
                 enableBtLauncher.launch(enableBtIntent)
             }
@@ -489,7 +491,7 @@ class MainActivity : ComponentActivity() {
         if (device != null && viewModel.hidDevice != null) {
             if (!viewModel.isHidRegistered) {
                 setupHidDeviceCallback()
-                Toast.makeText(this, "HID 未就绪，正在重试连接", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "HID not ready, retrying connection", Toast.LENGTH_SHORT).show()
                 if (!isReconnect) viewModel.isAutoReconnecting = false
                 return
             }
@@ -497,10 +499,10 @@ class MainActivity : ComponentActivity() {
                 val deviceName = if (hasBluetoothConnectPermission()) device.name ?: "Unknown Device" else "Unknown Device"
                 Log.d(TAG, "Connecting to $deviceName ($address)")
                 viewModel.hidDevice?.connect(device)
-                Toast.makeText(this, "正在连接 $deviceName...", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Connecting to $deviceName...", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Log.e(TAG, "Error connecting to device", e)
-                Toast.makeText(this, "连接失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Connection failed: ${e.message}", Toast.LENGTH_SHORT).show()
                 if (!isReconnect) viewModel.isAutoReconnecting = false
             }
         } else {
@@ -514,70 +516,72 @@ class MainActivity : ComponentActivity() {
         val hidDevice = viewModel.hidDevice
         val host = viewModel.hostDevice
         if (hidDevice == null || host == null) {
-            Toast.makeText(this, "没有连接的设备", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No connected device", Toast.LENGTH_SHORT).show()
             return
         }
         if (!hasBluetoothConnectPermission()) {
-            Toast.makeText(this, "需要蓝牙权限", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Bluetooth permission required", Toast.LENGTH_SHORT).show()
             return
         }
         viewModel.manualDisconnectRequested = true
         viewModel.isAutoReconnecting = false
         viewModel.reconnectRunnable?.let { window.decorView.removeCallbacks(it) }
         hidDevice.disconnect(host)
-        viewModel.statusText = "Status: 正在断开连接..."
+        viewModel.statusText = "Status: Disconnecting..."
     }
 
     // Text sending functions
     private fun sendText(text: String) {
         if (text.isEmpty()) {
-            Toast.makeText(this, "请输入文本", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Enter text", Toast.LENGTH_SHORT).show()
             return
         }
 
-        val useSpp = !canSendViaHid(text) || !isHidReady()
-        if (useSpp) {
-            sendTextViaSpp(text)
+        if (!isHidReady()) {
+            Toast.makeText(this, "HID device not ready", Toast.LENGTH_SHORT).show()
             return
         }
-
+        if (!canSendViaHid(text)) {
+            Toast.makeText(this, "Unsupported characters present. HID characters only.", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (sendTextViaHid(text)) {
             inputText = ""
-            Toast.makeText(this, "文本已发送! (${text.length} 字符)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Text sent. (${text.length} chars)", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun sendEnter() {
         if (viewModel.hostDevice == null) {
-            Toast.makeText(this, "未连接任何设备", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No device connected", Toast.LENGTH_SHORT).show()
             return
         }
 
         if (viewModel.hidDevice == null) {
-            Toast.makeText(this, "HID 设备未就绪", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "HID device not ready", Toast.LENGTH_SHORT).show()
             return
         }
 
-        if (!sendKey('\n')) {
-            Toast.makeText(this, "发送回车失败", Toast.LENGTH_SHORT).show()
+        if (!sendRawKey(KeyCodes.KEY_ENTER)) {
+            Toast.makeText(this, "Failed to send Enter", Toast.LENGTH_SHORT).show()
         }
     }
 
     // New function: Send Delete (Backspace) key
     private fun sendDelete() {
         if (viewModel.hostDevice == null) {
-            Toast.makeText(this, "未连接任何设备", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No device connected", Toast.LENGTH_SHORT).show()
             return
         }
 
         if (viewModel.hidDevice == null) {
-            Toast.makeText(this, "HID 设备未就绪", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "HID device not ready", Toast.LENGTH_SHORT).show()
             return
         }
 
         // Send backspace key (0x2A)
         if (!sendRawKey(0x2A)) {
-            Toast.makeText(this, "发送删除键失败", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Failed to send Delete", Toast.LENGTH_SHORT).show()
         } else {
             if (inputText.isNotEmpty()) {
                 inputText = inputText.dropLast(1)
@@ -588,17 +592,17 @@ class MainActivity : ComponentActivity() {
     // New function: Send Space key
     private fun sendSpace() {
         if (viewModel.hostDevice == null) {
-            Toast.makeText(this, "未连接任何设备", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No device connected", Toast.LENGTH_SHORT).show()
             return
         }
 
         if (viewModel.hidDevice == null) {
-            Toast.makeText(this, "HID 设备未就绪", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "HID device not ready", Toast.LENGTH_SHORT).show()
             return
         }
 
         if (!sendKey(' ')) {
-            Toast.makeText(this, "发送空格失败", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Failed to send Space", Toast.LENGTH_SHORT).show()
         } else {
             inputText += " "
         }
@@ -644,6 +648,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun sendKey(char: Char): Boolean {
+        if (char == '\n') {
+            return sendRawKey(KeyCodes.KEY_ENTER)
+        }
         val hidDevice = viewModel.hidDevice ?: run {
             Log.e(TAG, "sendKey failed: hidDevice is null")
             runOnUiThread { viewModel.statusText = "Status: HID Device not ready" }
@@ -703,6 +710,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun isHidSupportedChar(char: Char): Boolean {
+        if (char == '\n') {
+            return true
+        }
         val keyChar = char.lowercaseChar()
         return KEY_MAP.containsKey(keyChar) || KEY_MAP.containsKey(char) || SHIFT_KEY_MAP.containsKey(char)
     }
@@ -723,62 +733,11 @@ class MainActivity : ComponentActivity() {
         Log.d(TAG, "Sending text via HID: '$text'")
         for (char in text) {
             if (!sendKey(char)) {
-                Toast.makeText(this, "发送字符失败: '$char'", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Failed to send character: '$char'", Toast.LENGTH_SHORT).show()
                 return false
             }
         }
         return true
-    }
-
-    private fun sendTextViaSpp(text: String) {
-        if (!viewModel.isSPPConnected || viewModel.sppManager == null) {
-            Toast.makeText(this, "SPP 未连接，请先点击'连接 SPP'", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        viewModel.sppManager?.sendText(text, object : BluetoothSPPManager.SPPSendCallback {
-            override fun onSent() {
-                runOnUiThread {
-                    inputText = ""
-                    Toast.makeText(this@MainActivity, "通过 SPP 发送成功! (${text.length} 字符)", Toast.LENGTH_SHORT).show()
-                }
-            }
-
-            override fun onError(message: String) {
-                runOnUiThread {
-                    Toast.makeText(this@MainActivity, "发送失败: $message", Toast.LENGTH_SHORT).show()
-                }
-            }
-        })
-    }
-
-    // SPP functions
-    private fun connectSPP() {
-        val deviceAddress = viewModel.hostDevice?.address ?: viewModel.lastConnectedDeviceAddress
-        if (deviceAddress == null) {
-            Toast.makeText(this, "没有连接的设备，请先连接 HID", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        viewModel.sppStatusText = "SPP: 正在连接..."
-
-        viewModel.sppManager?.connectToDevice(deviceAddress, object : BluetoothSPPManager.SPPConnectionCallback {
-            override fun onConnected() {
-                runOnUiThread {
-                    viewModel.isSPPConnected = true
-                    viewModel.sppStatusText = "SPP: 已连接 ✓"
-                    Toast.makeText(this@MainActivity, "SPP 已连接 - 可发送中文文本", Toast.LENGTH_SHORT).show()
-                }
-            }
-
-            override fun onError(message: String) {
-                runOnUiThread {
-                    viewModel.isSPPConnected = false
-                    viewModel.sppStatusText = "SPP: 错误 - $message"
-                    Toast.makeText(this@MainActivity, "SPP 错误: $message", Toast.LENGTH_LONG).show()
-                }
-            }
-        })
     }
 
     // Toggle Bluetooth
@@ -787,14 +746,14 @@ class MainActivity : ComponentActivity() {
             if (viewModel.bluetoothAdapter?.isEnabled == true) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                    Toast.makeText(this, "在设置中禁用蓝牙", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Disable Bluetooth in Settings", Toast.LENGTH_SHORT).show()
                     return@ensureBluetoothPermissions
                 }
                 if (hasBluetoothConnectPermission()) {
                     try {
                         viewModel.bluetoothAdapter?.disable()
                     } catch (e: SecurityException) {
-                        Toast.makeText(this, "缺少蓝牙权限", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Missing Bluetooth permission", Toast.LENGTH_SHORT).show()
                     }
                 }
             } else {
@@ -809,7 +768,7 @@ class MainActivity : ComponentActivity() {
         if (viewModel.bluetoothAdapter?.isEnabled != true) {
             val enableBtIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
             enableBtLauncher.launch(enableBtIntent)
-            Toast.makeText(this, "请先启用蓝牙", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Enable Bluetooth first", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -856,7 +815,7 @@ class MainActivity : ComponentActivity() {
 
         Log.d(TAG, "Auto-connecting to last device: $lastDevice")
         runOnUiThread {
-            viewModel.statusText = "Status: 正在自动连接到上次设备..."
+            viewModel.statusText = "Status: Auto-connecting to last device..."
         }
 
         window.decorView.postDelayed({
@@ -923,7 +882,7 @@ class MainViewModel : ViewModel() {
     var bluetoothAdapter: BluetoothAdapter? = null
     var hidDevice: BluetoothHidDevice? = null
     var isHidRegistered by mutableStateOf(false)
-    var statusText by mutableStateOf("Status: 初始化中...")
+    var statusText by mutableStateOf("Status: Initializing...")
     var hostDevice: BluetoothDevice? = null
     var lastConnectedDeviceAddress: String? = null
     var isAutoReconnecting by mutableStateOf(false)
@@ -931,9 +890,6 @@ class MainViewModel : ViewModel() {
     var reconnectRunnable: Runnable? = null
     var isBluetoothEnabled by mutableStateOf(false)
     var pairedDevices by mutableStateOf(listOf<String>())
-    var sppManager: BluetoothSPPManager? = BluetoothSPPManager()
-    var isSPPConnected by mutableStateOf(false)
-    var sppStatusText by mutableStateOf("SPP: 未连接")
 }
 
 @Composable
@@ -946,20 +902,21 @@ fun BluetoothKeyboardScreen(
     onDeleteChar: () -> Unit,
     onClearText: () -> Unit,
     onSendSpace: () -> Unit,
+    onInsertNewline: () -> Unit,
     onToggleBluetooth: () -> Unit,
     onMakeDiscoverable: () -> Unit,
-    onConnectSPP: () -> Unit,
     onDisconnect: () -> Unit,
     onDeviceClick: (String) -> Unit
 ) {
+    var isPairedExpanded by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .statusBarsPadding()
+            .padding(top = 8.dp, start = 16.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(text = viewModel.statusText, style = MaterialTheme.typography.titleMedium)
-        Text(text = viewModel.sppStatusText, style = MaterialTheme.typography.bodyMedium)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -979,10 +936,22 @@ fun BluetoothKeyboardScreen(
         }
         OutlinedTextField(
             value = inputText,
-            onValueChange = onInputChange,
+            onValueChange = { newText ->
+                if (newText.endsWith("\n")) {
+                    val textToSend = newText.removeSuffix("\n")
+                    if (textToSend.isNotEmpty()) {
+                        onSendText(textToSend)
+                    } else {
+                        onInputChange("")
+                    }
+                } else {
+                    onInputChange(newText)
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
             singleLine = false,
-            label = { Text("Input Text") }
+            label = { Text("Input Text") },
+            textStyle = TextStyle(color = Color.Black)
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1008,8 +977,8 @@ fun BluetoothKeyboardScreen(
             Button(modifier = Modifier.weight(1f), onClick = onClearText) {
                 Text("Clear")
             }
-            Button(modifier = Modifier.weight(1f), onClick = onConnectSPP) {
-                Text(if (viewModel.isSPPConnected) "SPP Connected" else "Connect SPP")
+            Button(modifier = Modifier.weight(1f), onClick = onInsertNewline) {
+                Text("Newline")
             }
         }
         Button(
@@ -1019,17 +988,31 @@ fun BluetoothKeyboardScreen(
             Text("Disconnect")
         }
         Divider()
-        Text(text = "Paired Devices (tap to connect):", style = MaterialTheme.typography.titleSmall)
-        LazyColumn(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            items(viewModel.pairedDevices) { device ->
-                Button(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { onDeviceClick(device) }
-                ) {
-                    Text(text = device)
+            Text(
+                text = "Paired Devices (${viewModel.pairedDevices.size})",
+                style = MaterialTheme.typography.titleSmall
+            )
+            TextButton(onClick = { isPairedExpanded = !isPairedExpanded }) {
+                Text(if (isPairedExpanded) "Hide" else "Show")
+            }
+        }
+        if (isPairedExpanded) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(viewModel.pairedDevices) { device ->
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { onDeviceClick(device) }
+                    ) {
+                        Text(text = device)
+                    }
                 }
             }
         }

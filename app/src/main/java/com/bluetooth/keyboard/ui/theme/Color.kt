@@ -12,5 +12,4 @@ val Pink40 = Color(0xFF7D5260)
 
 // App specific colors
 val BluetoothBlue = Color(0xFF4285F4)
-val SPPGreen = Color(0xFF0F9D58)
 val WarningOrange = Color(0xFFF57C00)
